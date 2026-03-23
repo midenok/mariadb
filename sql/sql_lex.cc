@@ -3740,6 +3740,35 @@ uint st_select_lex::get_cardinality_of_ref_ptrs_slice(uint order_group_num_arg)
           order_group_num * 2 * winfunc_factor +
           hidden_bit_fields +
           fields_in_window_functions;
+
+#ifdef DBUG_TRACE
+  DBUG_PRINT("ref_array", ("ref_array slice has %u elements", n));
+  if (n_sum_items)
+    DBUG_PRINT("ref_array", ("n_sum_items: %u", n_sum_items));
+  if (n_child_sum_items)
+    DBUG_PRINT("ref_array", ("n_child_sum_items: %u", n_child_sum_items));
+  if (item_list.elements)
+    DBUG_PRINT("ref_array", ("item_list.elements: %u", item_list.elements));
+  if (select_n_reserved)
+    DBUG_PRINT("ref_array", ("select_n_reserved: %u", select_n_reserved));
+  if (select_n_having_items)
+    DBUG_PRINT("ref_array", ("select_n_having_items: %u",
+                             select_n_having_items));
+  if (select_n_where_fields)
+    DBUG_PRINT("ref_array", ("select_n_where_fields: %u",
+                             select_n_where_fields));
+  if (order_group_num)
+    DBUG_PRINT("ref_array", ("order_group_num: %u", order_group_num));
+  if (hidden_bit_fields)
+    DBUG_PRINT("ref_array", ("hidden_bit_fields: %u", hidden_bit_fields));
+  if (fields_in_window_functions)
+    DBUG_PRINT("ref_array", ("fields_in_window_functions: %u",
+                             fields_in_window_functions));
+  if (window_funcs.elements)
+    DBUG_PRINT("ref_array", ("window_funcs.elements: %u (winfunc_factor %u)",
+                             window_funcs.elements, winfunc_factor));
+#endif
+
   return n;
 }
 
@@ -3748,12 +3777,19 @@ bool st_select_lex::setup_ref_array(THD *thd, uint order_group_num)
 {
   uint n_elems= get_cardinality_of_ref_ptrs_slice(order_group_num) * 5;
   if (!ref_pointer_array.is_null())
+  {
+    DBUG_PRINT("ref_array", ("ref_array reuses %zu elements, %u required",
+                             ref_pointer_array.size(), n_elems));
     return false;
+  }
 
   Item **array= static_cast<Item**>(
     thd->active_stmt_arena_to_use()->calloc(sizeof(Item*) * n_elems));
   if (likely(array != NULL))
+  {
     ref_pointer_array= Ref_ptr_array(array, n_elems);
+    DBUG_PRINT("ref_array", ("ref_array allocates %u elements", n_elems));
+  }
   return array == NULL;
 }
 

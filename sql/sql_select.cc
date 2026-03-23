@@ -1379,6 +1379,25 @@ static bool check_list_for_field(ORDER *order)
 }
 
 
+/*
+  Trace how many ref_ptrs elements were added since the previous trace
+  point of JOIN::prepare() (negative if some were removed). Uses the
+  local dbug_elements and the member all_fields of JOIN.
+*/
+#ifdef DBUG_TRACE
+#define DBUG_REF_ARRAY_STAGE(stage)                                     \
+  do                                                                    \
+  {                                                                     \
+    DBUG_PRINT("ref_array", (stage " requires %d elements",             \
+                             (int) all_fields.elements -                \
+                             (int) dbug_elements));                     \
+    dbug_elements= all_fields.elements;                                 \
+  } while (0)
+#else
+#define DBUG_REF_ARRAY_STAGE(stage) do { } while (0)
+#endif
+
+
 /**
   Prepare of whole select (including sub queries in future).
 
@@ -1553,10 +1572,17 @@ JOIN::prepare(TABLE_LIST *tables_init, COND *conds_init, uint og_num,
     }
   }
 
+#ifdef DBUG_TRACE
+  uint dbug_elements= all_fields.elements;
+  DBUG_PRINT("ref_array", ("Parser requires %u elements", dbug_elements));
+#endif
+
   if (setup_fields(thd, ref_ptrs, fields_list, MARK_COLUMNS_READ,
                    &all_fields, &select_lex->pre_fix, 1))
     DBUG_RETURN(-1);
   thd->lex->current_select->context_analysis_place= save_place;
+
+  DBUG_REF_ARRAY_STAGE("setup_fields()");
 
   if (setup_without_group(thd, ref_ptrs, tables_list,
                           select_lex->leaf_tables, fields_list,
@@ -1565,6 +1591,8 @@ JOIN::prepare(TABLE_LIST *tables_init, COND *conds_init, uint og_num,
                           select_lex->window_funcs,
                           &hidden_group_fields))
     DBUG_RETURN(-1);
+
+  DBUG_REF_ARRAY_STAGE("setup_without_group()");
 
   /*
     Permanently remove redundant parts from the query if
@@ -1580,6 +1608,7 @@ JOIN::prepare(TABLE_LIST *tables_init, COND *conds_init, uint og_num,
       !thd->lex->is_view_context_analysis())                           // 3)
   {
     remove_redundant_subquery_clauses(select_lex);
+    DBUG_REF_ARRAY_STAGE("remove_redundant_subquery_clauses()");
   }
 
   /* Resolve the ORDER BY that was skipped, then remove it. */
@@ -1599,6 +1628,7 @@ JOIN::prepare(TABLE_LIST *tables_init, COND *conds_init, uint og_num,
     }
     thd->lex->allow_sum_func= save_allow_sum_func;
     select_lex->order_list.empty();
+    DBUG_REF_ARRAY_STAGE("find_order_in_list()");
   }
 
   if (having)
@@ -1707,6 +1737,8 @@ JOIN::prepare(TABLE_LIST *tables_init, COND *conds_init, uint og_num,
        can produce a meaningful sorted set. */
     if (!requires_sorting)
       order= NULL;
+
+    DBUG_REF_ARRAY_STAGE("ORDER");
   }
   else
   {
@@ -1719,8 +1751,11 @@ JOIN::prepare(TABLE_LIST *tables_init, COND *conds_init, uint og_num,
   }
 
   if (having && (having->with_sum_func() || having->with_rownum_func()))
+  {
     having->split_sum_func2(thd, ref_ptrs, all_fields,
                             &having, SPLIT_SUM_SKIP_REGISTERED);
+    DBUG_REF_ARRAY_STAGE("HAVING");
+  }
   if (select_lex->inner_sum_func_list)
   {
     Item_sum *end=select_lex->inner_sum_func_list;
@@ -1731,11 +1766,15 @@ JOIN::prepare(TABLE_LIST *tables_init, COND *conds_init, uint og_num,
       item_sum->split_sum_func2(thd, ref_ptrs,
                                 all_fields, item_sum->ref_by, 0);
     } while (item_sum != end);
+    DBUG_REF_ARRAY_STAGE("inner_sum_func");
   }
 
-  if (select_lex->inner_refs_list.elements &&
-      fix_inner_refs(thd, all_fields, select_lex, ref_ptrs))
-    DBUG_RETURN(-1);
+  if (select_lex->inner_refs_list.elements)
+  {
+    if (fix_inner_refs(thd, all_fields, select_lex, ref_ptrs))
+      DBUG_RETURN(-1);
+    DBUG_REF_ARRAY_STAGE("inner_refs");
+  }
 
   if (group_list)
   {
@@ -1759,7 +1798,10 @@ JOIN::prepare(TABLE_LIST *tables_init, COND *conds_init, uint og_num,
         ord->item= &ref_ptrs[el];
       }
     }
+    DBUG_REF_ARRAY_STAGE("group_list");
   }
+
+  DBUG_PRINT("ref_array", ("Total of %u elements used", all_fields.elements));
 
   /*
     Check if there are references to un-aggregated columns when computing 
@@ -1849,6 +1891,7 @@ err:
   DBUG_RETURN(-1);                /* purecov: inspected */
 }
 
+#undef DBUG_REF_ARRAY_STAGE
 
 /**
   Second phase of prepare where we collect some statistic.
