@@ -1407,7 +1407,7 @@ long long spider_direct_sql_body(
       direct_sql->table_names[roop_count],
       strlen(direct_sql->table_names[roop_count])
     };
-    table_list.init_one_table(&db_name, &tbl_name, 0, TL_WRITE);
+    table_list.init_one_tab_r(&db_name, &tbl_name, 0, TL_WRITE);
 #else
     table_list.init_one_table(direct_sql->db_names[roop_count],
       strlen(direct_sql->db_names[roop_count]),

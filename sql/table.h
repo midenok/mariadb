@@ -348,10 +348,16 @@ typedef struct st_grant_info
   /** The grant state for internal tables. */
   GRANT_INTERNAL_INFO m_internal;
 
+  /* Initialize all members, see the Byte_zero comment */
   st_grant_info()
-   :privilege(NO_ACL),
+   :grant_table_user(NULL),
+    grant_table_role(NULL),
+    grant_public(NULL),
+    version(0),
+    privilege(NO_ACL),
     want_privilege(NO_ACL),
-    orig_want_privilege(NO_ACL)
+    orig_want_privilege(NO_ACL),
+    m_internal()
   { }
 
   void read(const Security_context *sctx, const char *db,
@@ -2406,8 +2412,39 @@ struct TABLE_CHAIN
   void set_end_pos(TABLE_LIST **pos) { end_pos= pos; }
 };
 
+
+/*
+  Byte_zero zeroes the whole object in the base class constructor. Base
+  classes are constructed before the members, so the member constructors
+  run after bzero() and their initial values (for example
+  mdl_request.type= MDL_NOT_INITIALIZED) are not overwritten.
+
+  GCC (with its default -flifetime-dse) keeps the zeroes only for
+  members without a user-provided constructor. Such a constructor
+  starts the lifetime of the member, GCC treats its old bytes as
+  garbage and may drop the bzero() for them. So such a constructor must
+  initialize all the members of its class, except buffers that are
+  never read before written (like MDL_key::m_ptr beyond the namespace
+  byte and the empty names).
+
+  T is the derived class, Byte_zero<T> must be its only base, so it is
+  at offset 0.
+*/
+template <class T>
+class Byte_zero
+{
+protected:
+  Byte_zero()
+  {
+    static_assert(std::is_base_of<Byte_zero<T>, T>::value,
+                  "T must be derived from Byte_zero<T>");
+    bzero((void*)this, sizeof(T));
+  }
+};
+
+
 class Table_ident;
-struct TABLE_LIST
+struct TABLE_LIST : public Byte_zero<TABLE_LIST>
 {
   TABLE_LIST(THD *thd,
              LEX_CSTRING db_str,
@@ -2423,7 +2460,12 @@ struct TABLE_LIST
              List<Index_hint> *index_hints_ptr,
              LEX_STRING *option_ptr);
 
-  TABLE_LIST() = default;                          /* Remove gcc warning */
+  /*
+    Byte_zero zeroes the object before the member constructors run.
+    Not "= default": then value-initialization (new TABLE_LIST()) would
+    zero the object before Byte_zero zeroes it again.
+  */
+  TABLE_LIST() {}
 
   enum prelocking_types
   {
@@ -2432,14 +2474,17 @@ struct TABLE_LIST
 
   /**
     Prepare TABLE_LIST that consists of one table instance to use in
-    open_and_lock_tables
+    open_and_lock_tables. The object must be just constructed, it is not
+    reset here. For other objects use init_one_tab_r(). The same applies
+    to init_one_table_for_prelocking() and init_one_table_for_prelockn_r().
   */
-  inline void reset() { bzero((void*)this, sizeof(*this)); }
   inline void init_one_table(const LEX_CSTRING *db_arg,
                              const LEX_CSTRING *table_name_arg,
                              const LEX_CSTRING *alias_arg,
                              enum thr_lock_type lock_type_arg)
   {
+    DBUG_ASSERT(!table && !next_global && !mdl_request.ticket);
+    DBUG_ASSERT(mdl_request.type == MDL_NOT_INITIALIZED);
     enum enum_mdl_type mdl_type;
     if (lock_type_arg >= TL_FIRST_WRITE)
       mdl_type= MDL_SHARED_WRITE;
@@ -2448,7 +2493,6 @@ struct TABLE_LIST
     else
       mdl_type= MDL_SHARED_READ;
 
-    reset();
     DBUG_ASSERT(!db_arg->str || strlen(db_arg->str) == db_arg->length);
     DBUG_ASSERT(!table_name_arg->str || strlen(table_name_arg->str) == table_name_arg->length);
     DBUG_ASSERT(!alias_arg || strlen(alias_arg->str) == alias_arg->length);
@@ -2494,6 +2538,51 @@ struct TABLE_LIST
     for_insert_data= insert_data;
   }
 
+
+private:
+  /* Make the same state as the default constructor does */
+  void reset()
+  {
+    bzero((void*)this, sizeof(*this));
+    /*
+      Restore the constructor values which are not zero. Keep in sync
+      with the non-zero values set by the member constructors.
+    */
+    mdl_request.type= MDL_NOT_INITIALIZED;
+    used_items.empty();
+    persistent_used_items.empty();
+    vers_conditions.empty();
+    period_conditions.empty();
+  }
+
+public:
+  /*
+    Initialization with reset (the _r suffix means "calls reset()"), for
+    objects allocated without calling the constructor or reused after a
+    previous initialization.
+    TODO (newbie): init_one_tab_r() and init_one_table_for_prelockn_r()
+    should go away after all such allocations and reuses are gone.
+  */
+  inline void init_one_tab_r(const LEX_CSTRING *db_arg,
+                             const LEX_CSTRING *table_name_arg,
+                             const LEX_CSTRING *alias_arg,
+                             enum thr_lock_type lock_type_arg)
+  {
+    reset();
+    init_one_table(db_arg, table_name_arg, alias_arg, lock_type_arg);
+  }
+  inline void init_one_table_for_prelockn_r(const LEX_CSTRING *db_arg,
+          const LEX_CSTRING *table_name_arg, const LEX_CSTRING *alias_arg,
+          enum thr_lock_type lock_type_arg, prelocking_types prelocking_type,
+          TABLE_LIST *belong_to_view_arg, uint8 trg_event_map_arg,
+          TABLE_LIST ***last_ptr, my_bool insert_data)
+  {
+    reset();
+    init_one_table_for_prelocking(db_arg, table_name_arg, alias_arg,
+                                  lock_type_arg, prelocking_type,
+                                  belong_to_view_arg, trg_event_map_arg,
+                                  last_ptr, insert_data);
+  }
 
   /*
     List of tables local to a subquery (used by SQL_I_List). Considers

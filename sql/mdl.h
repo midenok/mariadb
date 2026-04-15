@@ -480,7 +480,17 @@ public:
   {
     mdl_key_init(namespace_arg, db_arg, name_arg);
   }
-  MDL_key() = default; /* To use when part of MDL_request. */
+  /*
+    Makes an empty key (m_length == 0) without zeroing the whole buffer:
+    m_ptr[0] is the namespace, m_ptr[1] and m_ptr[2] end the empty db
+    and name. The namespace is BACKUP (0), as in a key zeroed by bzero()
+    (see the TODO at enum_mdl_namespace).
+  */
+  MDL_key() : m_length(0), m_db_name_length(0), m_hash_value(0)
+  {
+    m_ptr[0]= (char) BACKUP;
+    m_ptr[1]= m_ptr[2]= 0;
+  }
 
   /**
     Get thread state name to be used in case when we have to
@@ -522,8 +532,12 @@ private:
   controlled from outside of the MDL subsystem, while allocation of granted
   locks (tickets) is controlled within the MDL subsystem.
 
-  MDL_request is a C structure, you don't need to call a constructor
-  or destructor for it.
+  MDL_request may be used without calling a constructor or destructor,
+  if it is initialized with MDL_REQUEST_INIT() or
+  MDL_REQUEST_INIT_BY_KEY() before use. Its default constructor must
+  initialize all the members (except the key buffer beyond the
+  namespace byte and the empty names), TABLE_LIST relies on that (see
+  Byte_zero in table.h).
 */
 
 class MDL_request
@@ -615,8 +629,15 @@ public:
     /* Do nothing, in particular, don't try to copy the key. */
     return *this;
   }
-  /* Another piece of ugliness for TABLE_LIST constructor */
-  MDL_request(): type(MDL_NOT_INITIALIZED), ticket(NULL) {}
+  /*
+    Initialize all members (key() does not zero the whole key buffer),
+    see the class comment.
+  */
+  MDL_request()
+    :type(MDL_NOT_INITIALIZED), duration(MDL_STATEMENT),
+     next_in_list(NULL), prev_in_list(NULL), ticket(NULL), key(),
+     m_src_file(NULL), m_src_line(0)
+  {}
 
   MDL_request(const MDL_request *rhs)
     :type(rhs->type),
