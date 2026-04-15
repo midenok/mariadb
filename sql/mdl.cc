@@ -1016,6 +1016,7 @@ void MDL_request::init_with_source(MDL_key::enum_mdl_namespace mdl_namespace,
                        const char *src_file,
                        uint src_line)
 {
+  DBUG_ASSERT(mdl_type_arg != MDL_NOT_INITIALIZED);
   key.mdl_key_init(mdl_namespace, db_arg, name_arg);
   type= mdl_type_arg;
   duration= mdl_duration_arg;
@@ -1040,6 +1041,7 @@ void MDL_request::init_by_key_with_source(const MDL_key *key_arg,
                        const char *src_file,
                        uint src_line)
 {
+  DBUG_ASSERT(mdl_type_arg != MDL_NOT_INITIALIZED);
   key.mdl_key_init(key_arg);
   type= mdl_type_arg;
   duration= mdl_duration_arg;
@@ -2057,6 +2059,9 @@ MDL_context::try_acquire_lock_impl(MDL_request *mdl_request,
   MDL_key *key= &mdl_request->key;
   MDL_ticket *ticket;
   enum_mdl_duration found_duration;
+
+  DBUG_ASSERT(mdl_request->type != MDL_NOT_INITIALIZED);
+  DBUG_ASSERT(key->length());
 
   /* Don't take chances in production. */
   DBUG_ASSERT(mdl_request->ticket == NULL);
