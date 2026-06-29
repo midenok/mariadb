@@ -3378,3 +3378,15 @@ SHOW CREATE TABLE t1;
 DROP TABLE t1;
 
 --echo # End of 11.7 tests
+
+--echo #
+--echo # MDEV-41644 date_add_interval(): signed overflow on huge YEAR/MONTH
+--echo #            interval values
+--echo #
+select date_add('2000-01-01', interval 4294967301 year);
+select date_add('2000-01-01', interval 18446744073709551615 year);
+select date_add('2000-01-01', interval 18446744073709551604 month);
+select date_add('2000-01-01', interval 9223372036854775808 month),
+       date_add('2000-01-01', interval 768614336404564651 year);
+
+--echo # End of 13.2 tests
