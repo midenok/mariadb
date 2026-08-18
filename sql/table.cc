@@ -659,7 +659,6 @@ enum open_frm_error open_table_def(THD *thd, TABLE_SHARE *share, uint flags)
                        share->table_name.str, share->normalized_path.str));
 
   share->error= OPEN_FRM_OPEN_ERROR;
-  share->open_flags= flags;
 
   if (share->normalized_path.length + reg_ext_length > FN_REFLEN)
   {

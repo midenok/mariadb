@@ -1034,7 +1034,6 @@ struct TABLE_SHARE
   uint next_number_keypart;             /* autoinc keypart number in a key */
   enum open_frm_error error;            /* error from open_table_def() */
   uint open_errno;                      /* error from open_table_def() */
-  uint open_flags;                      /* flags from open_table_def() */
   uint column_bitmap_size;
   uchar frm_version;
 
@@ -3863,8 +3862,7 @@ enum get_table_share_flags {
   GTS_VIEW                 = 2,
   GTS_NOLOCK               = 4,
   GTS_USE_DISCOVERY        = 8,
-  GTS_FORCE_DISCOVERY      = 16,
-  GTS_FK_SHALLOW_HINTS     = 32
+  GTS_FORCE_DISCOVERY      = 16
 };
 
 size_t max_row_length(TABLE *table, MY_BITMAP const *cols, const uchar *data);

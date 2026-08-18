@@ -1531,7 +1531,7 @@ bool Foreign_key_io::parse(THD *thd, LEX_CUSTRING& image)
     return true;
   }
 
-  const bool shallow_hints= s->tmp_table || s->open_flags & GTS_FK_SHALLOW_HINTS;
+  const bool shallow_hints= s->tmp_table;
 
   for (uint i= 0; i < hint_count; ++i)
   {
@@ -1543,8 +1543,11 @@ bool Foreign_key_io::parse(THD *thd, LEX_CUSTRING& image)
     DBUG_ASSERT(cmp_table(hint_db, s->db) || cmp_table(hint_table, s->table_name));
     if (shallow_hints)
     {
-      /* For DROP TABLE we don't need full reference resolution. We just need
-         to know if anything from the outside references the dropped table. */
+      /*
+        The copy of an altered table is opened as a temporary table. It does
+        not need the referenced keys resolved, only the tables that
+        reference it.
+      */
       FK_info *dst= new (&s->mem_root) FK_info;
       if (!dst)
       {
