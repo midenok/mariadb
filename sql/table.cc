@@ -9860,7 +9860,8 @@ bool TABLE::vers_update_fields()
   bool res= false;
   if (versioned(VERS_TIMESTAMP) && !vers_start_field()->has_explicit_value())
   {
-    if (vers_start_field()->set_time())
+    if (vers_start_field()->store_timestamp(
+          in_use->query_start(), in_use->vers_query_start_sec_part()))
       DBUG_ASSERT(0);
   }
 
@@ -9879,7 +9880,7 @@ bool TABLE::vers_update_fields()
 void TABLE::vers_update_end()
 {
   if (vers_end_field()->store_timestamp(in_use->query_start(),
-                                        in_use->query_start_sec_part()))
+                                        in_use->vers_query_start_sec_part()))
     DBUG_ASSERT(0);
   if (vfield)
     update_virtual_fields(file, VCOL_UPDATE_FOR_WRITE);

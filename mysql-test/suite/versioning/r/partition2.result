@@ -1346,4 +1346,42 @@ p0	1
 pn	0
 set timestamp= default;
 drop table t1;
+#
+# MDEV-42177 Historical row with row_end = 2038-01-19 03:14:07.999999 is
+#            stored in the CURRENT partition of a SYSTEM_TIME
+#            partitioned table
+#
+set timestamp=unix_timestamp('2037-06-01 00:00:00');
+create table t1 (a int) engine=innodb with system versioning
+partition by system_time interval 1 year starts '2037-01-01 00:00:00'
+  (partition p0 history, partition p1 history, partition pn current);
+set timestamp=unix_timestamp('2037-06-01 00:00:00');
+insert into t1 values (1);
+set timestamp=2147483647.999999;
+delete from t1;
+# BUG if the row is in pn
+select partition_name, table_rows from information_schema.partitions where table_name='t1';
+partition_name	table_rows
+p0	0
+p1	1
+pn	0
+select a, row_end from t1 for system_time all;
+a	row_end
+1	2038-01-19 03:14:07.999998
+drop table t1;
+# control: one microsecond earlier goes to p1
+create table t1 (a int) engine=innodb with system versioning
+partition by system_time interval 1 year starts '2037-01-01 00:00:00'
+  (partition p0 history, partition p1 history, partition pn current);
+set timestamp=unix_timestamp('2037-06-01 00:00:00');
+insert into t1 values (1);
+set timestamp=2147483647.999998;
+delete from t1;
+select partition_name, table_rows from information_schema.partitions where table_name='t1';
+partition_name	table_rows
+p0	0
+p1	1
+pn	0
+drop table t1;
+set timestamp= default;
 # End of 13.2 tests
