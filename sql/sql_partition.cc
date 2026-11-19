@@ -100,10 +100,6 @@ static int get_partition_id_linear_key_sub(partition_info *part_info, uint32 *pa
 static uint32 get_next_partition_via_walking(PARTITION_ITERATOR*);
 static void set_up_range_analysis_info(partition_info *part_info);
 static uint32 get_next_subpartition_via_walking(PARTITION_ITERATOR*);
-static bool vers_calc_hist_parts(THD *thd, my_time_t end,
-                                 const Vers_part_info::interval_t &interval,
-                                 uint num_subparts, uint *hist_parts,
-                                 TABLE_SHARE *s);
 #endif
 
 uint32 get_next_partition_id_range(PARTITION_ITERATOR* part_iter);
@@ -6316,8 +6312,8 @@ the generated partition syntax in a correct manner.
           */
           const my_time_t end= MY_MAX(max_ts.tv_sec, thd->query_start());
           uint hist_parts= 0;
-          if (vers_calc_hist_parts(thd, end, interval,
-                                   MY_MAX(part_info->num_subparts, 1),
+          if (vers_calc_hist_parts(thd, interval.start, end, interval,
+                                   MY_MAX(part_info->num_subparts, 1), 1,
                                    &hist_parts, table->s))
             goto err;
           part_info->num_parts= MY_MAX(hist_parts + 1, user_parts);
@@ -6370,38 +6366,44 @@ err:
 /**
   Calculate the number of history partitions required for a time range.
 
-  Uses @c interval.start as the left boundary and @p end as the right
+  Uses @p start as the left boundary and @p end as the right
   boundary. For intervals without a year or month component the count is
   computed arithmetically using interval2sec(). For month- or year-based
   intervals, boundaries are advanced step by step using date_add_interval()
   in UTC.
 
+  Used by ALTER to size the whole history and by auto-create at DML to count
+  the partitions to add, so that both apply the same boundaries and limit.
+
   @param thd         Current thread.
-  @param end         Right boundary (inclusive) as a UNIX timestamp: the
-                     newest history row_end or the query time, whichever
-                     is later.
+  @param start       Left boundary as a UNIX timestamp: STARTS at ALTER, the
+                     end of the last history partition at auto-create.
+  @param end         Right boundary (inclusive) as a UNIX timestamp: at ALTER
+                     the newest history row_end or the query time, whichever
+                     is later; at auto-create the query time.
   @param interval    Partition interval definition.
   @param num_subparts  Number of subpartitions per partition (at least 1).
+  @param other_parts Number of partitions besides the counted ones: the
+                     current partition at ALTER, all the partitions of the
+                     table at auto-create.
   @param hist_parts  Out parameter receiving the number of history partitions
                      needed.
   @param s           Table share, used to name the table in error messages.
 
   @retval false  Success.
-  @retval true   Error: interval overflow, or the history partitions with the
-                 current partition (times @p num_subparts) would exceed
+  @retval true   Error: interval overflow, or the history partitions with
+                 @p other_parts (times @p num_subparts) would exceed
                  @c MAX_PARTITIONS. The error is reported.
 */
-static bool vers_calc_hist_parts(THD *thd, my_time_t end,
-                                 const Vers_part_info::interval_t &interval,
-                                 uint num_subparts, uint *hist_parts,
-                                 TABLE_SHARE *s)
+bool vers_calc_hist_parts(THD *thd, my_time_t start, my_time_t end,
+                          const Vers_part_info::interval_t &interval,
+                          uint num_subparts, uint other_parts,
+                          uint *hist_parts, TABLE_SHARE *s)
 {
   uint error= 0;
-  my_time_t start= interval.start;
   DBUG_ASSERT(hist_parts != NULL);
   DBUG_ASSERT(num_subparts > 0);
   DBUG_ASSERT(!interval.step.neg); /* rejected by vers_set_interval() */
-  /* STARTS <= oldest history <= end */
   DBUG_ASSERT(start <= end);
   *hist_parts= 0;
 
@@ -6421,16 +6423,16 @@ static bool vers_calc_hist_parts(THD *thd, my_time_t end,
       not ceil(range/i).
     */
     const longlong parts= range / i_sec + 1;
-    if ((parts + 1) * num_subparts > MAX_PARTITIONS)
+    if ((parts + other_parts) * num_subparts > MAX_PARTITIONS)
       goto too_many;
     *hist_parts= static_cast<uint>(parts);
     return false;
   }
 
   /*
-    Step the boundaries in UTC, as check_vers_constants() and
-    vers_set_hist_part() lay them out: the count must match those
-    boundaries. The session zone could cross a DST gap and miscount.
+    Step the boundaries in UTC, as check_vers_constants() lays them out:
+    the count must match those boundaries. The session zone could cross a
+    DST gap and miscount.
   */
   MYSQL_TIME boundary;
   my_tz_OFFSET0->gmt_sec_to_TIME(&boundary, start);
@@ -6445,7 +6447,7 @@ static bool vers_calc_hist_parts(THD *thd, my_time_t end,
     if (error && error != ER_WARN_DATA_OUT_OF_RANGE)
       goto out_of_range;
 
-    if ((++(*hist_parts) + 1) * num_subparts > MAX_PARTITIONS)
+    if ((++(*hist_parts) + other_parts) * num_subparts > MAX_PARTITIONS)
       goto too_many;
     /*
       Boundary past TIMESTAMP_MAX_VALUE: this is the partial last history

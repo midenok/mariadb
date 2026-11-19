@@ -1227,6 +1227,22 @@ Warning	1499	Too many partitions (including subpartitions) were defined
 Error	4189	Versioned table `test`.`t1`: adding HISTORY partition(s) failed
 set timestamp= default;
 drop table t1;
+# MDEV-41645 Auto-create at DML counts the existing partitions and the
+#            subpartitions against MAX_PARTITIONS: 4368 new partitions
+#            plus 2 existing, times 2 subpartitions, is over the limit
+set timestamp= unix_timestamp('2000-01-01 00:00:00');
+create or replace table t1 (x int) with system versioning
+partition by system_time interval 1 hour auto
+subpartition by key (x) subpartitions 2;
+set timestamp= unix_timestamp('2000-07-01 00:00:00');
+update t1 set x= x + 1;
+ERROR HY000: Versioned table `test`.`t1`: adding HISTORY partition(s) failed
+show warnings;
+Level	Code	Message
+Warning	1499	Too many partitions (including subpartitions) were defined
+Error	4189	Versioned table `test`.`t1`: adding HISTORY partition(s) failed
+set timestamp= default;
+drop table t1;
 # An explicit subpartition list is replaced by default subpartitions,
 # as many as there were
 set timestamp= unix_timestamp('2000-01-01 00:00:00');

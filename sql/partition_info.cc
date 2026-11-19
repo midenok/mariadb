@@ -861,29 +861,13 @@ bool partition_info::vers_set_hist_part(THD *thd, uint *create_count)
     {
       if (auto_hist)
       {
-        *create_count= 0;
         const my_time_t hist_end= (my_time_t) vers_info->hist_part->range_value;
         DBUG_ASSERT(thd->query_start() >= hist_end);
-        MYSQL_TIME h0, q0;
-        my_tz_OFFSET0->gmt_sec_to_TIME(&h0, hist_end);
-        my_tz_OFFSET0->gmt_sec_to_TIME(&q0, thd->query_start());
-        longlong q= pack_time(&q0);
-        longlong h= pack_time(&h0);
-        while (h <= q)
-        {
-          if (date_add_interval(thd, &h0, vers_info->interval.type,
-                                vers_info->interval.step))
-            return true;
-          h= pack_time(&h0);
-          ++*create_count;
-          if (*create_count == MAX_PARTITIONS - 2)
-          {
-            my_error(ER_TOO_MANY_PARTITIONS_ERROR, MYF(ME_WARNING));
-            my_error(ER_VERS_HIST_PART_FAILED, MYF(0),
-                     table->s->db.str, table->s->table_name.str);
-            return true;
-          }
-        }
+        /* The new partitions are added to the existing ones */
+        return vers_calc_hist_parts(thd, hist_end, thd->query_start(),
+                                    vers_info->interval,
+                                    MY_MAX(num_subparts, 1), num_parts,
+                                    create_count, table->s);
       }
       else
       {

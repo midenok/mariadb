@@ -483,6 +483,10 @@ uint32 get_next_partition_id_range(struct st_partition_iter* part_iter);
 bool check_partition_dirs(partition_info *part_info);
 bool vers_create_partitions(THD* thd, TABLE_LIST* tl, uint num_parts);
 bool range_interval_create_partitions(THD* thd, TABLE_LIST* tl, uint num_parts);
+bool vers_calc_hist_parts(THD *thd, my_time_t start, my_time_t end,
+                          const Vers_part_info::interval_t &interval,
+                          uint num_subparts, uint other_parts,
+                          uint *hist_parts, TABLE_SHARE *s);
 
 /* Initialize the iterator to return a single partition with given part_id */
 
