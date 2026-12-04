@@ -958,7 +958,7 @@ bool mysql_write_frm(ALTER_PARTITION_PARAM_TYPE *lpt, uint flags)
                                       lpt->alter_info->create_list,
                                       lpt->key_count, lpt->key_info_buffer,
                                       alter_ctx2.foreign_keys,
-                                      alter_ctx2.referenced_keys,
+                                      alter_ctx2.referenced_keys, NULL,
                                       lpt->table->file);
     if (!frm.str)
     {
@@ -1023,7 +1023,7 @@ bool mysql_write_frm(ALTER_PARTITION_PARAM_TYPE *lpt, uint flags)
                                       lpt->alter_info->create_list,
                                       lpt->key_count, lpt->key_info_buffer,
                                       alter_ctx2.foreign_keys,
-                                      alter_ctx2.referenced_keys, file);
+                                      alter_ctx2.referenced_keys, NULL, file);
     if (unlikely(!frm.str))
       DBUG_RETURN(TRUE);
 
@@ -5036,7 +5036,8 @@ handler *mysql_create_frm_image(THD *thd, HA_CREATE_INFO *create_info,
 
   *frm= build_frm_image(thd, table_name.name, create_info,
                         alter_info->create_list, *key_count, *key_info,
-                        foreign_keys, referenced_keys, file);
+                        foreign_keys, referenced_keys,
+                        alter_ctx->fk_missing_hints, file);
 
   if (frm->str)
     DBUG_RETURN(file);
@@ -10035,6 +10036,12 @@ mysql_prepare_alter_table(THD *thd, TABLE *table,
     DBUG_ASSERT(!rk.self_ref());
     alter_ctx->referenced_keys.push_back(&rk);
   }
+  /*
+    The missing tables refer to the old name of the table. Under a new name
+    their hints are useless, and the new name may be the name of one of them.
+  */
+  if (!alter_ctx->is_table_renamed())
+    alter_ctx->fk_missing_hints= &table->s->fk_missing_hints;
 
   /*
     Collect all foreign keys which are not in drop list.
@@ -11077,6 +11084,9 @@ static bool fk_prepare_copy_alter_table(THD *thd, TABLE *table,
 
   DBUG_ENTER("fk_prepare_copy_alter_table");
 
+  alter_ctx->fk_backup_if_renamed= !table->s->foreign_keys.is_empty() ||
+                                   !table->s->referenced_keys.is_empty();
+
   if (!table->s->referenced_keys.is_empty())
   {
     /*
@@ -11116,10 +11126,7 @@ static bool fk_prepare_copy_alter_table(THD *thd, TABLE *table,
     */
     if (!table->s->referenced_keys.is_empty() &&
         !(thd->variables.option_bits & OPTION_NO_FOREIGN_KEY_CHECKS))
-    {
       alter_ctx->set_fk_error_if_delete_row(table->s->referenced_keys.head());
-      alter_ctx->fk_backup_if_renamed= true;
-    }
 
     fk_parent_key_it.rewind();
     while ((f_key= fk_parent_key_it++))
@@ -11196,10 +11203,6 @@ static bool fk_prepare_copy_alter_table(THD *thd, TABLE *table,
         The table is also the parent of a self-reference, which is not in
         referenced_keys: the checks done above for the referenced keys are
         done here.
-
-        fk_backup_if_renamed is not set: InnoDB lets drop a table that only
-        references itself, and it would keep the foreign key of a table
-        renamed to a backup name under the old table name.
       */
       if (!alter_ctx->fk_error_if_delete_row &&
           !(thd->variables.option_bits & OPTION_NO_FOREIGN_KEY_CHECKS))
@@ -11458,7 +11461,7 @@ simple_rename_or_index_change(THD *thd, TABLE_LIST *table_list,
                                          &alter_ctx->new_name);
       for (FK_rename_backup &bak: fk_rename_backup)
       {
-        error= fk_install_shadow_frm(thd, bak.old_name, bak.new_name);
+        error= bak.install(thd);
         if (error)
           break;
       }
@@ -13323,7 +13326,9 @@ alter_copy:
   /*
     InnoDB cannot use the rename optimization when foreign key
     constraint is involved because InnoDB fails to drop the
-    parent table due to foreign key constraint
+    parent table due to foreign key constraint, and because the new table
+    inherits the foreign keys only when the old table has a backup name
+    (see Alter_table_ctx::fk_backup_if_renamed).
   */
   if (!alter_ctx.is_table_renamed() || alter_ctx.fk_backup_if_renamed)
   {
@@ -13331,7 +13336,8 @@ alter_copy:
       Rename the old table to temporary name to have a backup in case
       anything goes wrong while renaming the new table.
 
-      We only have to do this if name of the table is not changed.
+      We only have to do this if name of the table is not changed or
+      foreign keys are involved (see above).
       If we are changing to use another table handler, we don't
       have to do the rename as the table names will not interfer.
     */
@@ -13402,8 +13408,26 @@ alter_copy:
                                                &alter_ctx.new_alias))
     {
       // Rename succeeded, delete the new table.
-      (void) quick_rm_table(thd, new_db_type, &alter_ctx.new_db,
-                            &alter_ctx.new_alias, QRMT_DEFAULT);
+      bool new_is_renamed_back= false;
+      if (alter_ctx.fk_backup_if_renamed)
+      {
+        /*
+          The new table is renamed back first: InnoDB then gives the foreign
+          keys it keeps in its own storage back to the old table name (see
+          ha_innobase::rename_table()).
+        */
+        new_is_renamed_back=
+          !mysql_rename_table(new_db_type, &alter_ctx.new_db,
+                              &alter_ctx.new_alias, &alter_ctx.new_db,
+                              &alter_ctx.tmp_name, &alter_ctx.tmp_id,
+                              QRMT_DEFAULT | FN_TO_IS_TMP);
+      }
+      if (new_is_renamed_back)
+        (void) quick_rm_table(thd, new_db_type, &alter_ctx.new_db,
+                              &alter_ctx.tmp_name, QRMT_DEFAULT | FN_IS_TMP);
+      else
+        (void) quick_rm_table(thd, new_db_type, &alter_ctx.new_db,
+                              &alter_ctx.new_alias, QRMT_DEFAULT);
       // Restore the backup of the original table to the old name.
       (void) mysql_rename_table(old_db_type, &alter_ctx.db, &backup_name,
                                 &alter_ctx.db, &alter_ctx.alias, &alter_ctx.id,
@@ -16030,8 +16054,15 @@ bool fk_handle_rename(THD *thd, TABLE_LIST *old_table, const Lex_ident_db *new_d
   sa.flush_unused= true;
   TABLE_SHARE *share= sa.share;
   if (!share ||
-      (share->foreign_keys.is_empty() && share->referenced_keys.is_empty()))
+      (share->foreign_keys.is_empty() && share->referenced_keys.is_empty() &&
+       share->fk_missing_hints.is_empty()))
     return false;
+  /*
+    The missing tables refer to the old name of the table. Under the new name
+    their hints are useless, and the new name may be the name of one of them.
+    The frm is written without them. The share is not used after the rename.
+  */
+  share->fk_missing_hints.empty();
   mbd::set<Table_name> tables;
   for (FK_info &fk: share->foreign_keys)
   {
@@ -16220,6 +16251,19 @@ FK_replace_backup::rollback()
   }
   thd->pop_internal_handler();
   clear();
+}
+
+
+/*
+  Install the shadow frm written by fk_handle_rename(). The frm of a related
+  table is installed through its share, which also updates fk_missing_hints.
+*/
+bool
+FK_rename_backup::install(THD *thd)
+{
+  if (sa.share)
+    return sa.share->fk_install_shadow_frm(thd);
+  return fk_install_shadow_frm(thd, old_name, new_name);
 }
 
 

@@ -222,6 +222,7 @@ LEX_CUSTRING build_frm_image(THD *thd, const LEX_CSTRING &table,
                              List<Create_field> &create_fields,
                              uint keys, KEY *key_info,  FK_list &foreign_keys,
                              FK_list &referenced_keys,
+                             List<Table_name> *fk_missing_hints,
                              handler *db_file)
 {
   LEX_CSTRING str_db_type;
@@ -312,7 +313,8 @@ LEX_CUSTRING build_frm_image(THD *thd, const LEX_CSTRING &table,
                     MYF(0), table.str);
     DBUG_RETURN(frm);
   }
-  if (foreign_key_io.store(thd, foreign_keys, referenced_keys))
+  if (foreign_key_io.store(thd, foreign_keys, referenced_keys,
+                           fk_missing_hints))
   {
     my_printf_error(ER_CANT_CREATE_TABLE,
                     "Cannot create table %sQ: "
@@ -1343,16 +1345,20 @@ void Foreign_key_io::store_fk(FK_info &fk, uchar *&pos)
 }
 
 bool Foreign_key_io::store(THD *thd, FK_list &foreign_keys,
-                           FK_list &referenced_keys)
+                           FK_list &referenced_keys,
+                           List<Table_name> *missing_hints)
 {
   DBUG_EXECUTE_IF("fk_skip_store", return false;);
 
   ulonglong fk_count= 0;
+  /* parse() takes one referenced key off the count for a missing table. */
+  ulonglong rk_count= referenced_keys.elements;
   mbd::set<Table_name> hints;
   mbd::set<uchar *, UUID_lt> ids;
   bool inserted;
 
-  if (foreign_keys.is_empty() && referenced_keys.is_empty())
+  if (foreign_keys.is_empty() && referenced_keys.is_empty() &&
+      (!missing_hints || missing_hints->is_empty()))
     return false;
 
   ulonglong store_size= net_length_size(fk_io_version);
@@ -1384,7 +1390,22 @@ bool Foreign_key_io::store(THD *thd, FK_list &foreign_keys,
 
     store_size+= hint_size(rk);
   }
-  store_size+= net_length_size(referenced_keys.elements);
+  if (missing_hints)
+  {
+    for (const Table_name &hint: *missing_hints)
+    {
+      if (!hints.insert(hint, &inserted))
+        return true;
+
+      /* The table exists again and has a referenced key. */
+      if (!inserted)
+        continue;
+
+      store_size+= string_size(hint.db) + string_size(hint.name);
+      rk_count++;
+    }
+  }
+  store_size+= net_length_size(rk_count);
   store_size+= net_length_size(0); // Reserved: stored referenced keys count
   store_size+= net_length_size(hints.size());
 
@@ -1400,7 +1421,7 @@ bool Foreign_key_io::store(THD *thd, FK_list &foreign_keys,
   for (FK_info &fk: foreign_keys)
     store_fk(fk, pos);
 
-  pos= store_length(pos, referenced_keys.elements);
+  pos= store_length(pos, rk_count);
   pos= store_length(pos, 0); // Reserved: stored referenced keys count
   pos= store_length(pos, hints.size());
   for (const Table_name &hint: hints)
@@ -1539,8 +1560,18 @@ bool Foreign_key_io::parse(THD *thd, LEX_CUSTRING& image)
       return true;
     if (read_string(hint_table, &s->mem_root, p))
       return true;
-    // NB: we do not store self-references into referenced hints
-    DBUG_ASSERT(cmp_table(hint_db, s->db) || cmp_table(hint_table, s->table_name));
+    /*
+      We do not store self-references into referenced hints. This is a hint
+      to a missing table, and this table was renamed to the name of that
+      table: RENAME TABLE opens the renamed frm before it installs the one
+      written without such hints (see fk_handle_rename()).
+    */
+    if (0 == cmp_table(hint_db, s->db) &&
+        0 == cmp_table(hint_table, s->table_name))
+    {
+      rk_count--;
+      continue;
+    }
     if (shallow_hints)
     {
       /*
@@ -1597,6 +1628,15 @@ bool Foreign_key_io::parse(THD *thd, LEX_CUSTRING& image)
         push_warning_printf(thd, Sql_condition::WARN_LEVEL_WARN, ER_CANNOT_ADD_FOREIGN,
                             "Reference hint to non-existent table `%s.%s` skipped",
                             hint_db.str, hint_table.str);
+        /* The hint is kept: the next write of the frm stores it again. */
+        Table_name *missing= (Table_name *) alloc_root(&s->mem_root,
+                                                       sizeof(Table_name));
+        if (!missing || s->fk_missing_hints.push_back(missing, &s->mem_root))
+        {
+          my_error(ER_OUT_OF_RESOURCES, MYF(0));
+          return true;
+        }
+        new (missing) Table_name(hint_db, hint_table);
         rk_count--;
         continue;
       }

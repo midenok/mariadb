@@ -868,6 +868,13 @@ struct TABLE_SHARE
   KEY  *key_info;			/* data of keys in database */
   FK_list foreign_keys;
   FK_list referenced_keys;
+  /*
+    The tables named by the reference hints of the frm that did not exist
+    when the share was loaded. Their foreign keys are not in referenced_keys.
+    The list is kept to write these hints back into the frm.
+    fk_install_shadow_frm() removes a table that has a referenced key again.
+  */
+  List<Table_name> fk_missing_hints;
   Field *find_field_by_name(const Lex_ident_column n) const;
   bool fk_handle_create(THD *thd, FK_create_vector &shares);
   bool fk_check_consistency(THD *thd);

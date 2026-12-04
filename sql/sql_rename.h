@@ -65,6 +65,7 @@ public:
     old_name(_old_name), new_name(_new_name) {}
   Table_name old_name;
   Table_name new_name;
+  bool install(THD *thd);
   void rollback(THD *thd);
 };
 

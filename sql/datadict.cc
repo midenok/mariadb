@@ -469,7 +469,8 @@ frm_err:
   const size_t rest_size= frm_size - FRM_HEADER_SIZE - extra2.read_size;
   size_t forminfo_off= uint4korr(rest_src);
 
-  if (foreign_key_io.store(thd, foreign_keys, referenced_keys))
+  if (foreign_key_io.store(thd, foreign_keys, referenced_keys,
+                           &fk_missing_hints))
   {
 frm_err2:
     my_printf_error(ER_CANT_CREATE_TABLE,
@@ -551,7 +552,28 @@ bool fk_install_shadow_frm(THD *thd, Table_name old_name, Table_name new_name)
 
 bool TABLE_SHARE::fk_install_shadow_frm(THD *thd)
 {
-  return ::fk_install_shadow_frm(thd, {db, table_name}, {db, table_name});
+  if (::fk_install_shadow_frm(thd, {db, table_name}, {db, table_name}))
+    return true;
+  /*
+    A table that was missing exists again when it has a referenced key. It
+    must not be kept as missing, or its hint would stay after the table is
+    dropped. This is done only now: if the statement had failed, the
+    referenced key would have been removed again.
+  */
+  List_iterator<Table_name> hint_it(fk_missing_hints);
+  while (Table_name *hint= hint_it++)
+  {
+    for (const FK_info &rk: referenced_keys)
+    {
+      if (0 == cmp_table(rk.foreign_db, hint->db) &&
+          0 == cmp_table(rk.foreign_table, hint->name))
+      {
+        hint_it.remove();
+        break;
+      }
+    }
+  }
+  return false;
 }
 
 void fk_drop_shadow_frm(THD *thd, Table_name table)

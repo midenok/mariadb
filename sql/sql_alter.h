@@ -532,9 +532,11 @@ public:
   /** Name of table for the above error. */
   const char *fk_error_table= nullptr;
   /**
-    Other tables reference the old table, so InnoDB does not let drop it
-    under its own name: ALTER TABLE ... RENAME has to rename it to a backup
-    name first.
+    The old table has foreign keys or other tables reference it, so ALTER
+    TABLE ... RENAME has to rename it to a backup name first. InnoDB does not
+    let drop a referenced table under its own name, and the new table
+    inherits the foreign keys InnoDB keeps in its own storage (until
+    MDEV-21052) only when the old table was renamed to a backup name.
   */
   bool fk_backup_if_renamed= false;
   bool modified_primary_key= false;
@@ -601,6 +603,11 @@ public:
     Referenced keys of the old table (see mysql_prepare_alter_table())
   */
   FK_list            referenced_keys;
+  /**
+    TABLE_SHARE::fk_missing_hints of the old table. NULL when the table is
+    renamed: these hints are not written into the frm of a new name.
+  */
+  List<Table_name>   *fk_missing_hints= nullptr;
   MDL_request_list fk_mdl_reqs;
   mbd::map<Table_name, Share_acquire, Table_name_lt> fk_shares;
 

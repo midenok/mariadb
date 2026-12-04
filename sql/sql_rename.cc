@@ -221,7 +221,7 @@ bool mysql_rename_tables(THD *thd, TABLE_LIST *table_list, bool silent,
   {
     for (FK_rename_backup &bak: fk_rename_backup)
     {
-      error= fk_install_shadow_frm(thd, bak.old_name, bak.new_name);
+      error= bak.install(thd);
       if (error)
         break;
     }

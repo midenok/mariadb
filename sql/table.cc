@@ -367,6 +367,7 @@ TABLE_SHARE *alloc_table_share(const char *db, const char *table_name,
     share->open_errno= ENOENT;
     share->foreign_keys.empty();
     share->referenced_keys.empty();
+    share->fk_missing_hints.empty();
     /* The following will be updated in open_table_from_share */
     share->can_do_row_logging= 1;
     if (share->table_category == TABLE_CATEGORY_LOG)
@@ -454,6 +455,7 @@ void init_tmp_table_share(THD *thd, TABLE_SHARE *share, const char *key,
   share->can_do_row_logging= 0;           // No row logging
   share->foreign_keys.empty();
   share->referenced_keys.empty();
+  share->fk_missing_hints.empty();
 
   /*
     table_map_id is also used for MERGE tables to suppress repeated

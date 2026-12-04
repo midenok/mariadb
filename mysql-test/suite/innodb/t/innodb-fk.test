@@ -260,6 +260,9 @@ ALTER TABLE t1 RENAME TO tm1, ALGORITHM=COPY;
 SELECT * FROM INFORMATION_SCHEMA.INNODB_SYS_FOREIGN;
 # Enable SET FOREIGN_KEY_CHECKS after fixing MDEV-25885
 SET FOREIGN_KEY_CHECKS=0;
+# t1_fk follows the rename, so another table has to reference t1
+create table t2_fk (a varchar(40), key a (a), constraint fk2 foreign key (a) references t1 (a)) engine=innodb;
+select * from information_schema.innodb_sys_foreign;
 CREATE TABLE t1 (c1 BIGINT NOT NULL, c2 BIGINT NOT NULL, PRIMARY KEY(c1), UNIQUE KEY(c2)) ENGINE=MEMORY;
 ALTER TABLE t1 ENGINE=InnoDB, ALGORITHM=COPY;
-DROP TABLE t1, tm1, t1_fk;
+DROP TABLE t1, tm1, t1_fk, t2_fk;

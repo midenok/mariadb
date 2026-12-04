@@ -14789,6 +14789,44 @@ ha_innobase::rename_table(
 	dict_table_t* t;
 	bool pause_purge = false, fts_exist = false;
 
+	/* ALTER TABLE...RENAME with ALGORITHM=COPY renames the copy of
+	the table to the new table name. The copy inherits the FOREIGN KEY
+	constraints of the original table by its name, so they have to be
+	renamed from the original table name to the new one first.
+	When the SQL layer undoes that and renames the copy back, the
+	constraints are renamed back to the original table name, where
+	the restored original table inherits them.
+	Only the copy has the #sql-alter- name: other renames of ALTER TABLE
+	(EXCHANGE PARTITION) do not rename the first table of the statement. */
+	char norm_orig[MAX_FULL_NAME_LEN];
+	bool inherit_fk = false, return_fk = false;
+	const bool copy_in = from_temp && strstr(norm_from, "/#sql-alter-")
+		&& !dict_table_t::is_temporary_name(norm_to)
+		&& !dict_is_partition(norm_to);
+	const bool copy_out = !from_temp && strstr(norm_to, "/#sql-alter-")
+		&& !dict_is_partition(norm_from);
+
+	if ((copy_in || copy_out)
+	    && thd_sql_command(thd) == SQLCOM_ALTER_TABLE) {
+		const TABLE_LIST* tl = thd->lex->query_tables;
+		ut_ad(tl);
+		if (tl) {
+			char db_name[MAX_DATABASE_NAME_LEN + 1];
+			char t_name[MAX_TABLE_NAME_LEN + 1];
+			LEX_CSTRING d = innodb_convert_name(
+				system_charset_info, tl->db, db_name);
+			LEX_CSTRING n = innodb_convert_name(
+				system_charset_info, tl->table_name, t_name);
+			Identifier_chain2(d, n).make_sep_name_opt_casedn(
+				norm_orig, sizeof norm_orig, '/',
+				lower_case_table_names > 0);
+			const bool renamed = strcmp(
+				norm_orig, copy_in ? norm_to : norm_from);
+			inherit_fk = copy_in && renamed;
+			return_fk = copy_out && renamed;
+		}
+	}
+
 	if (from_temp) {
 		/* There is no need to lock any FOREIGN KEY child tables. */
 		t = nullptr;
@@ -14860,9 +14898,23 @@ ha_innobase::rename_table(
 
 	row_mysql_lock_data_dictionary(trx);
 
+	if (error == DB_SUCCESS && inherit_fk) {
+		error = row_rename_constraints(norm_orig, norm_to, trx);
+	}
+
 	if (error == DB_SUCCESS) {
+		/* RENAME_ALTER_COPY would apply the DROP FOREIGN KEY
+		of the statement to a table that gets a temporary name.
+		That is for the original table, not for the copy that is
+		renamed back. */
 		error = innobase_rename_table(trx, from, to,
-					      RENAME_ALTER_COPY);
+					      copy_out
+					      ? RENAME_REBUILD
+					      : RENAME_ALTER_COPY);
+	}
+
+	if (error == DB_SUCCESS && return_fk) {
+		error = row_rename_constraints(norm_from, norm_orig, trx);
 	}
 
 	DEBUG_SYNC(thd, "after_innobase_rename_table");
@@ -14889,6 +14941,29 @@ ha_innobase::rename_table(
 				stats_deinit(t);
 			} else {
 				ut_ad("unexpected references" == 0);
+			}
+		}
+		if (from_temp) {
+			/* The constraints of the tables that refer to the
+			renamed table were attached to it. They may hold
+			another name: the name of the original table, or
+			the new name when the original table is restored. */
+			dict_table_t* to_table = dict_sys.find_table(
+				{norm_to, strlen(norm_to)});
+			ut_ad(to_table);
+			if (to_table) {
+				for (dict_foreign_t* foreign
+					     : to_table->referenced_set) {
+					if (!strcmp(foreign->referenced_table_name,
+						    to_table->name.m_name)) {
+						continue;
+					}
+					foreign->referenced_table_name
+						= mem_heap_strdup(
+							foreign->heap,
+							to_table->name.m_name);
+					foreign->referenced_table_name_lookup_set();
+				}
 			}
 		}
 		innobase_commit_low(trx);

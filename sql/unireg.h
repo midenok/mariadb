@@ -146,11 +146,13 @@
 #include "field.h"                              /* Create_field */
 
 
+class Table_name;
 LEX_CUSTRING build_frm_image(THD *thd, const LEX_CSTRING &table,
                              HA_CREATE_INFO *create_info,
                              List<Create_field> &create_fields,
                              uint keys, KEY *key_info, FK_list &foreign_keys,
                              FK_list &referenced_keys,
+                             List<Table_name> *fk_missing_hints,
                              handler *db_file);
 
 static inline bool is_binary_frm_header(const uchar *head)
@@ -267,7 +269,8 @@ public:
   ulonglong fk_size(FK_info &fk);
   ulonglong hint_size(FK_info &rk);
   void store_fk(FK_info &fk, uchar *&pos);
-  bool store(THD *thd, FK_list &foreign_keys, FK_list &referenced_keys);
+  bool store(THD *thd, FK_list &foreign_keys, FK_list &referenced_keys,
+             List<Table_name> *missing_hints);
 };
 
 #endif

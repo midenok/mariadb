@@ -212,8 +212,13 @@ CREATE TABLE t1_fk (a VARCHAR(40), KEY a (a), FULLTEXT KEY(a), CONSTRAINT fk FOR
 ALTER TABLE t1 RENAME TO tm1, ALGORITHM=COPY;
 SELECT * FROM INFORMATION_SCHEMA.INNODB_SYS_FOREIGN;
 ID	FOR_NAME	REF_NAME	N_COLS	TYPE
-fk	test/t1_fk	test/t1	1	4
+fk	test/t1_fk	test/tm1	1	4
 SET FOREIGN_KEY_CHECKS=0;
+create table t2_fk (a varchar(40), key a (a), constraint fk2 foreign key (a) references t1 (a)) engine=innodb;
+select * from information_schema.innodb_sys_foreign;
+ID	FOR_NAME	REF_NAME	N_COLS	TYPE
+fk	test/t1_fk	test/tm1	1	4
+fk2	test/t2_fk	test/t1	1	0
 CREATE TABLE t1 (c1 BIGINT NOT NULL, c2 BIGINT NOT NULL, PRIMARY KEY(c1), UNIQUE KEY(c2)) ENGINE=MEMORY;
 ALTER TABLE t1 ENGINE=InnoDB, ALGORITHM=COPY;
-DROP TABLE t1, tm1, t1_fk;
+DROP TABLE t1, tm1, t1_fk, t2_fk;
