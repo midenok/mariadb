@@ -681,6 +681,19 @@ bool Sql_cmd_alter_table_exchange_partition::
     DBUG_RETURN(TRUE);
   }
 
+  /*
+    The partition cannot have foreign keys or be referenced by them either.
+    Partitioned tables do not support foreign keys, but CONVERT TABLE ... TO
+    PARTITION accepted such table before MDEV-42472. The foreign keys would
+    stay with the partition and apply to the rows of the exchanged table.
+  */
+  if (!static_cast<ha_partition*>(part_table->file)->
+        get_child_handlers()[swap_part_id]->can_switch_engines())
+  {
+    my_error(ER_ROW_IS_REFERENCED, MYF(0));
+    DBUG_RETURN(true);
+  }
+
   if (unlikely(compare_table_with_partition(thd, swap_table, part_table,
                                             part_elem,
                                             swap_part_id)))
@@ -940,6 +953,9 @@ bool Sql_cmd_alter_table_truncate_partition::execute(THD *thd)
   }
   if (first_table->table->
         part_info->set_partition_bitmaps(&partition_names_list))
+    DBUG_RETURN(true);
+
+  if (check_partition_referenced(thd, first_table->table, alter_info, false))
     DBUG_RETURN(true);
 
   if (lock_tables(thd, first_table, table_counter, 0))
